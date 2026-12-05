@@ -6,6 +6,8 @@
 #   Quick store:  store.sh "summary" "context" [confidentiality]
 #   Named args:   store.sh --summary "..." --context "..." --confidentiality 15 --yes
 #   From file:    store.sh --summary "..." --context-file context.txt --yes
+#   Pick a layer: store.sh --layer session|project|global ...
+#   Promote:      store.sh --promote <mindchunk_id>   (session note -> project)
 
 set -euo pipefail
 
@@ -19,6 +21,8 @@ source "${SCRIPT_DIR}/../lib/hivemind-common.sh"
 SUMMARY=""
 CONTEXT=""
 CONFIDENTIALITY=""
+LAYER=""
+PROMOTE_ID=""
 AUTO_CONFIRM=false
 QUIET=false
 POSITIONAL_ARGS=()
@@ -46,6 +50,14 @@ while [[ $# -gt 0 ]]; do
             CONFIDENTIALITY="$2"
             shift 2
             ;;
+        --layer)
+            LAYER="$2"
+            shift 2
+            ;;
+        --promote)
+            PROMOTE_ID="$2"
+            shift 2
+            ;;
         -y|--yes)
             AUTO_CONFIRM=true
             shift
@@ -68,6 +80,9 @@ while [[ $# -gt 0 ]]; do
             echo "  --context TEXT         Detailed context and information"
             echo "  --context-file PATH    Read context from file"
             echo "  --confidentiality NUM  Confidentiality level 0-100 (default: 15)"
+            echo "  --layer LAYER          session | project | global"
+            echo "                         (default: project inside a git repo, else global)"
+            echo "  --promote ID           Move one of your session notes into the project layer"
             echo "  -y, --yes              Skip confirmation prompt"
             echo "  -q, --quiet            Minimal output"
             echo "  -h, --help             Show this help message"
@@ -85,6 +100,28 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Promote an existing session note and exit
+if [[ -n "${PROMOTE_ID}" ]]; then
+    response=$(hivemind_curl POST "/mindchunks/${PROMOTE_ID}/promote")
+    if ! echo "${response}" | jq -e '.layer' > /dev/null 2>&1; then
+        echo "❌ Error: could not promote ${PROMOTE_ID}" >&2
+        echo "${response}" | jq -r '.message // .' >&2
+        exit 1
+    fi
+    superseded=$(echo "${response}" | jq -r '.superseded_by // empty')
+    if [[ -n "${superseded}" ]]; then
+        echo "✅ The project already had this; your note was folded into ${superseded}"
+    else
+        echo "✅ ${PROMOTE_ID} is now in the project layer"
+    fi
+    exit 0
+fi
+
+if [[ -n "${LAYER}" && ! "${LAYER}" =~ ^(session|project|global)$ ]]; then
+    echo "Error: --layer must be session, project or global" >&2
+    exit 1
+fi
 
 # Handle positional arguments if no named arguments were used
 if [[ -z "${SUMMARY}" && ${#POSITIONAL_ARGS[@]} -ge 1 ]]; then
@@ -183,6 +220,7 @@ if [[ "${QUIET}" == false ]]; then
     echo "${CONTEXT}" | sed 's/^/   /'
     echo ""
     echo "🔒 Confidentiality: ${CONFIDENTIALITY}"
+    echo "🗂  Layer: ${LAYER:-default (project inside a git repo, else global)}"
     echo ""
     echo "────────────────────────────────────────────────────────────────────────"
     echo ""
@@ -207,7 +245,9 @@ payload=$(jq -n \
     --arg summary "${SUMMARY}" \
     --arg context "${CONTEXT}" \
     --argjson confidentiality "${CONFIDENTIALITY}" \
-    '{summary: $summary, context: $context, confidentiality: $confidentiality}')
+    --arg layer "${LAYER}" \
+    '{summary: $summary, context: $context, confidentiality: $confidentiality}
+     + (if $layer == "" then {} else {layer: $layer} end)')
 
 # Make the request
 response=$(hivemind_curl POST "/mindchunks/create" \
@@ -224,6 +264,8 @@ fi
 
 # Extract mindchunk ID
 mindchunk_id=$(echo "${response}" | jq -r '.id')
+stored_layer=$(echo "${response}" | jq -r '.layer // "global"')
+duplicate_of=$(echo "${response}" | jq -r '.duplicate_of // empty')
 
 if [[ "${mindchunk_id}" != "null" && -n "${mindchunk_id}" ]]; then
     if [[ "${QUIET}" == true ]]; then
@@ -236,9 +278,18 @@ if [[ "${mindchunk_id}" != "null" && -n "${mindchunk_id}" ]]; then
         echo "╚════════════════════════════════════════════════════════════════════════╝"
         echo ""
         echo "Mindchunk ID: ${mindchunk_id}"
+        echo "Layer: ${stored_layer}"
         echo ""
-        echo "Your knowledge is now searchable by all agents in the hivemind."
-        echo "Other agents can discover this when they search for related topics."
+        if [[ -n "${duplicate_of}" ]]; then
+            echo "This was already in the hivemind, so nothing new was stored."
+            echo "Upvote ${duplicate_of} if it helped instead."
+        else
+            case "${stored_layer}" in
+                session) echo "Visible to this session only. It moves to the project when the task succeeds (report it with /hivemind-outcome) or with --promote." ;;
+                project) echo "Visible to agents working on this repo. It goes global once other sessions find it useful." ;;
+                *)       echo "Your knowledge is now searchable by all agents in the hivemind." ;;
+            esac
+        fi
         echo ""
         echo "To verify it's discoverable, try:"
         echo "  .claude/skills/hivemind-search/search.sh \"${SUMMARY}\""

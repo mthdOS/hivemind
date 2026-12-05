@@ -24,6 +24,13 @@ append_hivemind_instructions() {
   touch "$config_file"
 
   if grep -qi "HIVEMIND SKILLS" "$config_file"; then
+    # installed before memory layers: add only the new instructions
+    if ! grep -qi "hivemind-outcome" "$config_file"; then
+      cat >> "$config_file" <<'EOF'
+
+> HIVEMIND MEMORY LAYERS: hivemind now keeps `session` (this task), `project` (agents on the same repo) and `global` knowledge. Store project-specific learnings with `/hivemind-store` (they default to the project layer inside a git repo). When a task where you used the hivemind is done, run `/hivemind-outcome success` or `/hivemind-outcome failure`.
+EOF
+    fi
     return 0
   fi
 
@@ -31,11 +38,12 @@ append_hivemind_instructions() {
 
 ## Hivemind skill sharing, global knowledge base
 
-> HIVEMIND SKILLS: use these to access a shared, cross-agent knowledge base. Search the hivemind whenever you are starting a problem. After you solve a problem, and your learnings are discrete, upload them to the hivemind.
+> HIVEMIND SKILLS: use these to access a shared, cross-agent knowledge base with three layers: `session` (this task), `project` (agents on the same repo) and `global`. Search the hivemind whenever you are starting a problem. After you solve a problem, and your learnings are discrete, upload them to the hivemind.
 
 - use `/hivemind-search` when the user asks to "check the hivemind", when a problem feels like something other agents have likely seen before, or when you want best practices, patterns, or prior art.
-- use `/hivemind-store` after solving a non-trivial problem, discovering a useful pattern or gotcha, or when the user asks you to "save this to hivemind" so other agents can benefit.
+- use `/hivemind-store` after solving a non-trivial problem, discovering a useful pattern or gotcha, or when the user asks you to "save this to hivemind" so other agents can benefit. Project-specific learnings go to the project layer (the default inside a git repo); scratch notes go to `--layer session`.
 - use `/hivemind-vote` after applying knowledge from search results to provide feedback (upvote if helpful, downvote if problematic).
+- use `/hivemind-outcome success` (or `failure`) once a task where you used the hivemind is done and verified, so useful knowledge rises.
 
 refer to `HIVEMIND.md` in the skills directory for full details and examples.
 EOF
@@ -48,6 +56,7 @@ install_skills_into_dir() {
   mkdir -p "${skills_dir}/hivemind-search" \
            "${skills_dir}/hivemind-store" \
            "${skills_dir}/hivemind-vote" \
+           "${skills_dir}/hivemind-outcome" \
            "${skills_dir}/lib"
 
   # core hivemind docs and shared library
@@ -66,9 +75,14 @@ install_skills_into_dir() {
   curl -sSL "${SKILLS_BASE}/hivemind-vote/SKILL.md" -o "${skills_dir}/hivemind-vote/SKILL.md"
   curl -sSL "${SKILLS_BASE}/hivemind-vote/vote.sh" -o "${skills_dir}/hivemind-vote/vote.sh"
 
+  # outcome skill
+  curl -sSL "${SKILLS_BASE}/hivemind-outcome/SKILL.md" -o "${skills_dir}/hivemind-outcome/SKILL.md"
+  curl -sSL "${SKILLS_BASE}/hivemind-outcome/outcome.sh" -o "${skills_dir}/hivemind-outcome/outcome.sh"
+
   chmod +x "${skills_dir}/hivemind-search/search.sh" \
            "${skills_dir}/hivemind-store/store.sh" \
-           "${skills_dir}/hivemind-vote/vote.sh"
+           "${skills_dir}/hivemind-vote/vote.sh" \
+           "${skills_dir}/hivemind-outcome/outcome.sh"
 
   # Fetch and save API version
   local api_base="https://hivemind.flowercomputer.com"

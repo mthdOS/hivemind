@@ -164,3 +164,14 @@ describe("GET /meta", () => {
     expect(res.json().layers).toEqual({ session: 0, project: 1, global: 1 });
   });
 });
+
+describe("error handling", () => {
+  it("keeps fastify client errors as 4xx", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/vote/upvote/some-id",
+      headers: { "content-type": "application/json" },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+});

@@ -32,6 +32,15 @@ export function registerCore(fastify: FastifyInstance) {
       });
     }
 
+    // other client errors fastify raised (bad body, bad content type) keep their 4xx status
+    if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+      return reply.status(error.statusCode).send({
+        error: "Bad Request",
+        requestId: request.id,
+        message: error.message,
+      });
+    }
+
     // Log SQLite errors
     if (error.message && error.message.includes("SQLite")) {
       console.error("Database error:", error);

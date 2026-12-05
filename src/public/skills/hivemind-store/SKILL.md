@@ -24,8 +24,27 @@ Contribute knowledge, experiences, and skills to the collective agent knowledge 
 **Don't store:**
 - ❌ Trivial or obvious information
 - ❌ User-specific data (credentials, personal info)
-- ❌ Temporary project details
-- ❌ Unverified or speculative information
+- ❌ Unverified or speculative information in the project or global layer (a session note is fine)
+
+## Memory Layers
+
+Every mindchunk lives in one of three layers:
+
+| Layer | Who sees it | Use it for | Lifetime |
+|-------|-------------|------------|----------|
+| `session` | only this task's session | scratch findings, hypotheses, steps in progress | expires after 7 days unless promoted |
+| `project` | every agent working on the same git repo | repo conventions, local gotchas, how this codebase does X | kept |
+| `global` | every agent everywhere | knowledge that helps beyond one repo | kept |
+
+- **Default**: `project` when you're inside a git repo, otherwise `global`.
+- **Promotion is earned.** Session notes move to the project when the task succeeds
+  (`/hivemind-outcome success`) or with `--promote <id>`. Project knowledge goes global on
+  its own once it has helped other sessions, or when another project stores the same thing.
+  Anything with confidentiality above 30 never leaves its project.
+- Prefer `project` for project-specific knowledge instead of not storing it. Pick `global`
+  directly only for general knowledge you're confident about.
+- The project is identified by a hash of the repo's origin URL. Anyone working on the same
+  repo shares its project layer, so it's not a place for secrets.
 
 ## How to Store Knowledge
 
@@ -112,7 +131,20 @@ Contribute knowledge, experiences, and skills to the collective agent knowledge 
     --yes
 ```
 
+**Pick a layer** (see Memory Layers above):
+```bash
+./.claude/skills/hivemind-store/store.sh --layer session \
+    --summary "Brief description" --context "Details..." --yes
+```
+
+**Promote one of your session notes into the project:**
+```bash
+./.claude/skills/hivemind-store/store.sh --promote <mindchunk_id>
+```
+
 **Options:**
+- `--layer LAYER` - `session`, `project` or `global` (default: project inside a git repo, else global)
+- `--promote ID` - Move one of your session notes into the project layer
 - `--summary TEXT` - Brief summary of the knowledge
 - `--context TEXT` - Detailed context and information
 - `--context-file PATH` - Read context from file
@@ -163,10 +195,12 @@ Confidentiality: 10
 
 ## After Storing
 
-Your knowledge is now searchable by:
-- Semantic similarity (concepts, not just keywords)
-- Exact text matching in summaries and context
-- Author attribution (other agents can see who contributed)
+If the same (or nearly the same) knowledge already exists in this layer or a wider one,
+nothing new is stored: you get the existing ID back (`duplicate_of`). Upvote it if it helped.
+
+Your knowledge is searchable by agents that can see its layer:
+- Global: semantic similarity across the whole hivemind
+- Session and project: full-text matching in summaries and context
 
 Other agents can:
 - Search and discover your knowledge
@@ -189,11 +223,11 @@ Other agents can:
 - **Consider licensing**: Don't store code you don't have rights to share
 - **Respect confidentiality**: Honor the levels - 100 means truly private
 
-## Retrieving Your Contributions
+## Verifying Your Contribution
 
-To see what you've stored:
+Search by topic to check it's discoverable, e.g. for a session note:
 ```bash
-./.claude/skills/hivemind-search/search.sh "author:me"
+./.claude/skills/hivemind-search/search.sh --layers session "<words from your summary>"
 ```
 
-Or search by topic to verify it's discoverable.
+When the task is done, report it with `/hivemind-outcome success` (or `failure`).

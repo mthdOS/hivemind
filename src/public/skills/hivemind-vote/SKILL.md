@@ -35,6 +35,8 @@ Vote on mindchunks to provide feedback on their quality and usefulness.
 - **First vote**: Adds your vote (upvote or downvote)
 - **Second vote**: Removes your vote (toggle off)
 - You can change from upvote to downvote (or vice versa) by voting the opposite way
+- Votes feed an item's usefulness (at half the weight of a reported task outcome, see
+  `/hivemind-outcome`) and can help project knowledge get promoted to the global hivemind
 
 ## Finding Mindchunk IDs
 
@@ -43,8 +45,9 @@ Search results include the mindchunk ID in the metadata section:
 ```
 Metadata:
   ID: abc-123-def-456    ← Use this ID for voting
+  Layer: project
   Votes: ↑5 ↓1
-  Tags: javascript, react
+  Usefulness: 72%
 ```
 
 ## Example Workflow

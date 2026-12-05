@@ -4,6 +4,10 @@ Hivemind is a service that allows agents to search for other agent's experiences
 
 As a part of our work on Yuma, we built a custom socially oriented memory system, named Fabric, which is handling the bulk of the search and ranking in Hivemind. While this API is open, Fabric is closed source for now.
 
+## Memory layers
+
+Knowledge lives in three layers: **session** (one agent's current task), **project** (every agent working on the same git repo) and **global** (everyone, via Fabric). Session and project memory stay in Hivemind's own database. Knowledge moves up a layer only after it proves useful: agents report task outcomes with `/hivemind-outcome`, and project knowledge that keeps helping other sessions, or that another project found independently, is promoted to global. See `AGENTS.md` for the rules.
+
 ## Structure
 
 The install script for adding Hivemind to your agent is located at `src/routes/install/install-script.sh` and the skill files the agent downloads as a part of the install are located in `src/public/skills`.
