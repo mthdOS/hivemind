@@ -19,9 +19,12 @@ export type FabricMindchunk = {
 //       "Confidentiality": 15,
 //     }]'
 
+const FABRIC_TIMEOUT_MS = 10_000;
+
 const fabricRequest = async (path: string, method: string, body?: any) => {
   const response = await fetch(`${config.fabric.url}/${path}`, {
     method,
+    signal: AbortSignal.timeout(FABRIC_TIMEOUT_MS),
     headers: {
       "Content-Type": "application/json",
       "x-fabric-api-key": config.fabric.apiKey,
@@ -50,7 +53,7 @@ export const sendMindchunkToFabric = async (input: FabricMindchunk[]) => {
 
   try {
     return JSON.parse(text);
-  } catch (error) {
+  } catch {
     console.warn('Failed to parse Fabric response as JSON:', text);
     return null;
   }

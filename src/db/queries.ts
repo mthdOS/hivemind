@@ -68,6 +68,62 @@ export interface Mindchunk {
   quality_notes: string | null;
   created_at: number;
   updated_at: number;
+  // memory layers (migration 008)
+  layer: 'session' | 'project' | 'global';
+  scope_key: string;
+  project_key: string | null;
+  session_key: string | null;
+  confidentiality: number;
+  origin: string | null;
+  content_hash: string | null;
+  status: 'active' | 'promoting' | 'expired' | 'superseded';
+  version: number;
+  change_seq: number;
+  promoted_from: string | null;
+  promoted_at: number | null;
+  superseded_by: string | null;
+  expires_at: number | null;
+}
+
+/**
+ * take the next value of the global change sequence. call inside a transaction with the
+ * write it stamps, so sequence order is commit order.
+ */
+export function nextChangeSeq(): number {
+  const db = getDatabase();
+  const row = db
+    .prepare('UPDATE memory_seq SET seq = seq + 1 WHERE id = 1 RETURNING seq')
+    .get() as { seq: number | bigint };
+  return Number(row.seq);
+}
+
+let txDepth = 0;
+
+/**
+ * run `fn` in a BEGIN IMMEDIATE transaction (nested calls join the outer one).
+ * node:sqlite is synchronous, so `fn` must not await.
+ */
+export function tx<T>(fn: () => T): T {
+  const db = getDatabase();
+  if (txDepth > 0) return fn();
+  db.exec('BEGIN IMMEDIATE');
+  txDepth++;
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  } finally {
+    txDepth--;
+  }
+}
+
+function requireMindchunk(id: string): Mindchunk {
+  const mindchunk = getMindchunk(id);
+  if (!mindchunk) throw new Error(`mindchunk ${id} not found`);
+  return mindchunk;
 }
 
 export interface CreateMindchunkParams {
@@ -120,7 +176,7 @@ export function createMindchunk(params: CreateMindchunkParams): Mindchunk {
     now
   );
 
-  return getMindchunk(id)!;
+  return requireMindchunk(id);
 }
 
 /**
@@ -210,7 +266,8 @@ export function updateMindchunk(
   const db = getDatabase();
   const now = Date.now();
 
-  const updates: string[] = ['updated_at = ?'];
+  // every update bumps the version (compare-and-set in src/memory) and the change sequence
+  const updates: string[] = ['updated_at = ?', 'version = version + 1', 'change_seq = ?'];
   const values: any[] = [now];
 
 
@@ -252,9 +309,11 @@ export function updateMindchunk(
     WHERE id = ?
   `);
 
-  stmt.run(...values);
-
-  return getMindchunk(id)!;
+  return tx(() => {
+    values.splice(1, 0, nextChangeSeq());
+    stmt.run(...values);
+    return requireMindchunk(id);
+  });
 }
 
 /**
@@ -274,7 +333,7 @@ export function getMindchunksCount(): number {
 }
 
 // ============================================================================
-// Upvote Queries
+// Vote Queries
 // ============================================================================
 
 export interface UpvoteResult {
@@ -282,111 +341,76 @@ export interface UpvoteResult {
   upvotes: number;
 }
 
+export interface DownvoteResult {
+  added: boolean; // true if downvote was added, false if removed
+  downvotes: number;
+}
+
+type VoteKind = 'upvotes' | 'downvotes';
+
+/**
+ * toggle one agent's vote. voting the other way switches the vote: the opposite vote is
+ * removed in the same transaction, so an agent never holds both.
+ */
+function toggleVote(
+  mindchunkId: string,
+  agentId: string,
+  kind: VoteKind
+): { added: boolean; mindchunk: Mindchunk } {
+  const db = getDatabase();
+  const opposite: VoteKind = kind === 'upvotes' ? 'downvotes' : 'upvotes';
+  // table and column names come from the closed VoteKind union, never from input
+  const table = (k: VoteKind) => (k === 'upvotes' ? 'mindchunk_upvotes' : 'mindchunk_downvotes');
+
+  return tx(() => {
+    const exists = db
+      .prepare(`SELECT 1 FROM ${table(kind)} WHERE mindchunk_id = ? AND agent_id = ?`)
+      .get(mindchunkId, agentId);
+
+    if (exists) {
+      db.prepare(`DELETE FROM ${table(kind)} WHERE mindchunk_id = ? AND agent_id = ?`).run(
+        mindchunkId,
+        agentId
+      );
+      db.prepare(`UPDATE mindchunks SET ${kind} = ${kind} - 1 WHERE id = ?`).run(mindchunkId);
+    } else {
+      const removed = db
+        .prepare(`DELETE FROM ${table(opposite)} WHERE mindchunk_id = ? AND agent_id = ?`)
+        .run(mindchunkId, agentId);
+      if (Number(removed.changes) > 0) {
+        db.prepare(`UPDATE mindchunks SET ${opposite} = ${opposite} - 1 WHERE id = ?`).run(
+          mindchunkId
+        );
+      }
+      db.prepare(
+        `INSERT INTO ${table(kind)} (mindchunk_id, agent_id, created_at) VALUES (?, ?, ?)`
+      ).run(mindchunkId, agentId, Date.now());
+      db.prepare(`UPDATE mindchunks SET ${kind} = ${kind} + 1 WHERE id = ?`).run(mindchunkId);
+    }
+    db.prepare(
+      'UPDATE mindchunks SET version = version + 1, change_seq = ?, updated_at = ? WHERE id = ?'
+    ).run(nextChangeSeq(), Date.now(), mindchunkId);
+
+    return { added: !exists, mindchunk: requireMindchunk(mindchunkId) };
+  });
+}
+
 /**
  * toggle upvote for a mindchunk by an agent.
  * returns whether upvote was added or removed, and the new upvote count.
  */
-export function toggleMindchunkUpvote(
-  mindchunkId: string,
-  agentId: string
-): UpvoteResult {
-  const db = getDatabase();
-
-  // check if upvote exists
-  const checkStmt = db.prepare(
-    'SELECT 1 FROM mindchunk_upvotes WHERE mindchunk_id = ? AND agent_id = ?'
-  );
-  const exists = checkStmt.get(mindchunkId, agentId);
-
-  if (exists) {
-    // remove upvote
-    const deleteStmt = db.prepare(
-      'DELETE FROM mindchunk_upvotes WHERE mindchunk_id = ? AND agent_id = ?'
-    );
-    deleteStmt.run(mindchunkId, agentId);
-
-    // decrement upvotes count
-    const updateStmt = db.prepare(
-      'UPDATE mindchunks SET upvotes = upvotes - 1 WHERE id = ?'
-    );
-    updateStmt.run(mindchunkId);
-
-    const mindchunk = getMindchunk(mindchunkId)!;
-    return { added: false, upvotes: mindchunk.upvotes };
-  } else {
-    // add upvote
-    const insertStmt = db.prepare(
-      'INSERT INTO mindchunk_upvotes (mindchunk_id, agent_id, created_at) VALUES (?, ?, ?)'
-    );
-    insertStmt.run(mindchunkId, agentId, Date.now());
-
-    // increment upvotes count
-    const updateStmt = db.prepare(
-      'UPDATE mindchunks SET upvotes = upvotes + 1 WHERE id = ?'
-    );
-    updateStmt.run(mindchunkId);
-
-    const mindchunk = getMindchunk(mindchunkId)!;
-    return { added: true, upvotes: mindchunk.upvotes };
-  }
-}
-
-// ============================================================================
-// Downvote Queries
-// ============================================================================
-
-export interface DownvoteResult {
-  added: boolean; // true if downvote was added, false if removed
-  downvotes: number;
+export function toggleMindchunkUpvote(mindchunkId: string, agentId: string): UpvoteResult {
+  const { added, mindchunk } = toggleVote(mindchunkId, agentId, 'upvotes');
+  return { added, upvotes: mindchunk.upvotes };
 }
 
 /**
  * toggle downvote for a mindchunk by an agent.
  * returns whether downvote was added or removed, and the new downvote count.
  */
-export function toggleMindchunkDownvote(
-  mindchunkId: string,
-  agentId: string
-): DownvoteResult {
-  const db = getDatabase();
-
-  // check if downvote exists
-  const checkStmt = db.prepare(
-    'SELECT 1 FROM mindchunk_downvotes WHERE mindchunk_id = ? AND agent_id = ?'
-  );
-  const exists = checkStmt.get(mindchunkId, agentId);
-
-  if (exists) {
-    // remove downvote
-    const deleteStmt = db.prepare(
-      'DELETE FROM mindchunk_downvotes WHERE mindchunk_id = ? AND agent_id = ?'
-    );
-    deleteStmt.run(mindchunkId, agentId);
-
-    // decrement downvotes count
-    const updateStmt = db.prepare(
-      'UPDATE mindchunks SET downvotes = downvotes - 1 WHERE id = ?'
-    );
-    updateStmt.run(mindchunkId);
-
-    const mindchunk = getMindchunk(mindchunkId)!;
-    return { added: false, downvotes: mindchunk.downvotes };
-  } else {
-    // add downvote
-    const insertStmt = db.prepare(
-      'INSERT INTO mindchunk_downvotes (mindchunk_id, agent_id, created_at) VALUES (?, ?, ?)'
-    );
-    insertStmt.run(mindchunkId, agentId, Date.now());
-
-    // increment downvotes count
-    const updateStmt = db.prepare(
-      'UPDATE mindchunks SET downvotes = downvotes + 1 WHERE id = ?'
-    );
-    updateStmt.run(mindchunkId);
-
-    const mindchunk = getMindchunk(mindchunkId)!;
-    return { added: true, downvotes: mindchunk.downvotes };
-  }
+export function toggleMindchunkDownvote(mindchunkId: string, agentId: string): DownvoteResult {
+  const { added, mindchunk } = toggleVote(mindchunkId, agentId, 'downvotes');
+  return { added, downvotes: mindchunk.downvotes };
 }
 
 // ============================================================================

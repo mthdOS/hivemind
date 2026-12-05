@@ -1,5 +1,6 @@
 import qualityAssessment from "@/inference/quality-assessment/quality-assessment";
 import { getMindchunk, updateMindchunk } from "@/db/queries";
+import { onMindchunkSignal } from "@/memory/promote";
 
 const QUALITY_SYSTEM_PROMPT = `You are a quality assessor for a shared knowledge base. The user will provide a "mindchunk": a short summary and longer context (often instructions, documentation, or technical guidance).
 
@@ -58,6 +59,9 @@ export async function checkQuality(mindchunkId: string): Promise<void> {
       clarity: result.clarity_score,
       actionability: result.actionability_score,
     }, "Quality assessment completed");
+
+    // a fresh quality score can make the item eligible to move up a layer
+    onMindchunkSignal(mindchunkId);
   } catch (error) {
     console.error({ mindchunkId, error }, "checkQuality failed");
   }

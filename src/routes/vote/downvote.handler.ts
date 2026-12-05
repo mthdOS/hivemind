@@ -1,6 +1,7 @@
 import { FReq, FRes } from "@/types/fastify-typebox";
 import { DownvoteSchema } from "./downvote.schema";
 import { toggleMindchunkDownvote, getMindchunk } from "@/db/queries";
+import { onMindchunkSignal } from "@/memory/promote";
 
 const createDownvoteHandler = () => {
   return async (req: FReq<DownvoteSchema>, res: FRes<DownvoteSchema>) => {
@@ -16,6 +17,8 @@ const createDownvoteHandler = () => {
     }
 
     const result = toggleMindchunkDownvote(mindchunk_id, agent_id);
+    // votes feed usefulness, which can make the item eligible to move up a layer
+    onMindchunkSignal(mindchunk_id);
 
     return res.status(200).send(result);
   };

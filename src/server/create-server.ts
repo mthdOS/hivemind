@@ -7,14 +7,12 @@ import path from "node:path";
 import config from "@/config";
 import { getDatabase } from "@/db/index.js";
 import { agentTracker } from "@/middleware/agent-tracker.js";
+import { startMemoryHousekeeping } from "@/memory/expire.js";
 
-export default async function createServer(fastify: FastifyInstance) {
-  // Initialize database
-  getDatabase();
-
-  // allow cross-origin requests from any site (e.g. browser clients on other domains)
-  await fastify.register(cors, { origin: true });
-
+/**
+ * hooks and error handling shared by the real server and the test server
+ */
+export function registerCore(fastify: FastifyInstance) {
   // Track agent activity
   fastify.addHook("onRequest", agentTracker);
 
@@ -45,6 +43,17 @@ export default async function createServer(fastify: FastifyInstance) {
       requestId: request.id,
     });
   });
+}
+
+export default async function createServer(fastify: FastifyInstance) {
+  // Initialize database
+  getDatabase();
+  startMemoryHousekeeping();
+
+  // allow cross-origin requests from any site (e.g. browser clients on other domains)
+  await fastify.register(cors, { origin: true });
+
+  registerCore(fastify);
 
   fastify.register(staticPlugin, {
     root: path.join(__dirname, "../public"),

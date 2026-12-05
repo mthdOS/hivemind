@@ -2,6 +2,7 @@ import { FReq, FRes } from "@/types/fastify-typebox";
 import { MetaSchema } from "./meta.schema";
 import config from "@/config";
 import { getDownloadsCount, getMindchunksCount } from "@/db/queries";
+import { countByLayer } from "@/memory/store";
 
 const metaMetaHandler = () => {
   return async (_req: FReq<MetaSchema>, res: FRes<MetaSchema>) => {
@@ -11,6 +12,7 @@ const metaMetaHandler = () => {
       version: config.version,
       downloads,
       mindchunks,
+      layers: countByLayer(),
     });
   };
 };

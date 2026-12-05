@@ -6,6 +6,11 @@ export const metaSchema = {
       version: Type.String(),
       downloads: Type.Number(),
       mindchunks: Type.Number(),
+      layers: Type.Object({
+        session: Type.Number(),
+        project: Type.Number(),
+        global: Type.Number(),
+      }),
     }),
     403: Type.Object({
       message: Type.String(),
